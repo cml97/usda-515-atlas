@@ -1065,6 +1065,8 @@ const Atlas = (() => {
     if (f.minUnits !== null || f.maxUnits !== null) n += 1;
     if (f.minExit !== null || f.maxExit !== null) n += 1;
     if (f.onlySelected) n += 1;
+    // A typed question can narrow by things the bar has no control for.
+    if (typeof AtlasAsk !== "undefined" && AtlasAsk && AtlasAsk.active()) n += 1;
     return n;
   }
 
@@ -1900,6 +1902,7 @@ const Atlas = (() => {
     HAP_DB_URL, hapDeepLink,
     dataUrl, fetchData, download, esc, signInUrl, promptSignIn,
     get index() { return index; },
+    get fields() { return FIELDS; },
     get meta() { return meta; },
   };
 })();
