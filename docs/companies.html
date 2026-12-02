@@ -40,6 +40,15 @@
   </nav>
 </header>
 <main>
+    <div class="panel askbar" id="askbar">
+      <label for="f-ask">Ask a question</label>
+      <div class="askrow">
+        <input type="search" id="f-ask" autocomplete="off" spellcheck="false"
+               placeholder='Try "biggest managers in Kentucky" or "managers with over 20 properties in Virginia"'>
+        <button class="btn primary" id="ask-go" type="button">Search</button>
+      </div>
+      <p class="askread" id="ask-read" aria-live="polite" hidden></p>
+    </div>
     <div class="panel filters" id="filterbar">
       <div class="field wide">
         <label for="c-q">Search companies</label>
@@ -160,6 +169,7 @@
 </footer>
 
 <script src="assets/app.js"></script>
+<script src="assets/ask.js"></script>
 <script src="assets/companies.js"></script>
 </body>
 </html>
