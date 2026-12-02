@@ -46,6 +46,22 @@
     { key: "management", label: "Management", fmt: (r) => Atlas.titleCase(r.management) },
   ];
 
+  /* Distance from the place in a typed question ("5 closest to Arapahoe NC").
+     It only shows while a question has a place in it. */
+  const DIST = {
+    key: "_dist", label: "Miles", cls: "num",
+    fmt: (r) => (typeof r._dist === "number" ? r._dist.toFixed(1) : ""),
+  };
+
+  function asking() {
+    return typeof AtlasAsk !== "undefined" && AtlasAsk ? AtlasAsk : null;
+  }
+
+  function cols() {
+    const ask = asking();
+    return ask && ask.origin ? [COLUMNS[0], COLUMNS[1], DIST, ...COLUMNS.slice(2)] : COLUMNS;
+  }
+
   let sortKey = "exit_year";
   let sortDir = 1;
   let page = 0;
@@ -54,7 +70,7 @@
   const $ = (id) => document.getElementById(id);
 
   function renderHead() {
-    $("headrow").innerHTML = COLUMNS.map((c) => {
+    $("headrow").innerHTML = cols().map((c) => {
       const arrow = sortKey === c.key ? (sortDir === 1 ? " &#9650;" : " &#9660;") : "";
       const help = c.help
         ? `<span class="infomark" title="${Atlas.esc(c.help)}" aria-label="${Atlas.esc(c.help)}">i</span>`
@@ -110,11 +126,11 @@
     const slice = current.slice(start, start + PAGE_SIZE);
 
     $("rows").innerHTML = slice.length
-      ? slice.map((r, i) => `<tr data-i="${start + i}">` + COLUMNS.map((c) => {
+      ? slice.map((r, i) => `<tr data-i="${start + i}">` + cols().map((c) => {
           const value = c.fmt ? c.fmt(r) : (r[c.key] === null || r[c.key] === undefined ? "" : r[c.key]);
           return `<td class="${c.cls || ""}">${value}</td>`;
         }).join("") + "</tr>").join("")
-      : `<tr><td class="loading" colspan="${COLUMNS.length}">No properties match these filters.</td></tr>`;
+      : `<tr><td class="loading" colspan="${cols().length}">No properties match these filters.</td></tr>`;
 
     $("rows").querySelectorAll("tr[data-i]").forEach((tr) => {
       tr.addEventListener("click", () => Atlas.openDetail(current[Number(tr.dataset.i)]));
@@ -187,8 +203,20 @@
     paint();
   }
 
+  /* A new question brings its own order (closest first, largest first...).
+     Clicking a column header after that still wins until the next question. */
+  let askToken = null;
+  function syncAskSort() {
+    const ask = asking();
+    const want = ask ? ask.sort() : null;
+    if (want && want.token !== askToken) { sortKey = want.key; sortDir = want.dir; }
+    if (!want && askToken && sortKey === "_dist") { sortKey = "exit_year"; sortDir = 1; }
+    askToken = want ? want.token : null;
+  }
+
   function refresh() {
     current = Atlas.apply(Atlas.readFilters(document));
+    syncAskSort();
     paintStats(current);
     Atlas.paintManagerBanner(document);
     page = 0;
@@ -202,10 +230,14 @@
       const text = v === null || v === undefined ? "" : String(v);
       return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
+    const ask = asking();
+    const withDist = Boolean(ask && ask.origin);
+    if (withDist) cols.push("miles_from_" + String(ask.origin.label || "place").toLowerCase().replace(/[^a-z0-9]+/g, "_"));
     const lines = [cols.join(",")];
     current.forEach((r) => lines.push([
       r.id, r.name, r.city, r.county || r.fips, r.state, r.units, r.ra_units, r.ra_share,
       r.exit_year, r.years_to_exit, r.lihtc, r.lihtc_expiry_year, r.rental_code, r.management,
+      ...(withDist ? [r._dist] : []),
     ].map(esc).join(",")));
 
     const blob = new Blob([lines.join("\n")], { type: "text/csv" });
