@@ -1226,3 +1226,81 @@ canvas.prime-chase { position: absolute; inset: 0; z-index: 1000; touch-action: 
 .chasing .leaflet-tooltip-pane,
 .chasing .leaflet-popup-pane { visibility: hidden; }
 
+
+
+/* ---------------------------------------------------------- ask a question */
+
+.askbar {
+  padding: 12px 15px 11px;
+  margin-bottom: 12px;
+}
+.askbar label {
+  display: block;
+  margin: 0 0 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.askrow { display: flex; gap: 8px; }
+.askrow input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 0 11px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.askrow input:focus { outline: none; border-color: var(--seafoam); box-shadow: 0 0 0 3px rgba(59, 127, 131, .15); }
+.askrow input::placeholder { color: #9aa4b8; }
+.askrow .btn { min-height: 38px; flex: none; }
+.askread {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.askread[hidden] { display: none; }
+.askread .ask-k {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.askread .ask-n { font-weight: 600; color: var(--navy); white-space: nowrap; }
+.askread .ask-note { color: var(--muted); }
+.askread .ask-try { color: var(--muted); margin-right: 2px; }
+.askread .ask-ex {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  text-decoration: none;
+  font-size: 12px;
+}
+.askread .ask-ex:hover { border-color: var(--seafoam); }
+@media (max-width: 560px) {
+  .askrow { flex-direction: column; }
+}
+/* Styled here as well as in select.css, which the map page does not load. */
+.askrow #ask-go {
+  padding: 0 16px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--navy);
+  border: 1px solid var(--navy);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.askrow #ask-go:hover { background: var(--navy-soft); }
