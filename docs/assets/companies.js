@@ -36,6 +36,13 @@
 
   const $ = (id) => document.getElementById(id);
 
+  /* A typed question (ask.js) can hand this page a set of properties to roll
+     up, an order and a cut, e.g. "top 10 firms in the Southeast with Section 8". */
+  function asking() {
+    return typeof AtlasAsk !== "undefined" && AtlasAsk ? AtlasAsk : null;
+  }
+  let askToken = null;
+
   function sortRows(rows) {
     return [...rows].sort((a, b) => {
       let x = a[sortKey], y = b[sortKey];
@@ -130,7 +137,13 @@
     // The counting basis only means something once a state is picked.
     $("c-scope-wrap").hidden = picked.length === 0;
 
-    if (!picked.length) {
+    const ask = asking();
+    const scope = ask ? ask.companyScope() : null;
+
+    if (scope) {
+      // The question already decided which properties count.
+      all = Atlas.managers(scope.rows);
+    } else if (!picked.length) {
       all = Atlas.managers();
     } else {
       const want = new Set(picked);
@@ -146,13 +159,18 @@
       }
     }
 
+    const floor = Math.max(min, (scope && scope.minProps) || 0);
     current = all.filter((c) =>
       (!q || c.label.toLowerCase().includes(q) || c.key.toLowerCase().includes(q)) &&
-      c.properties >= min);
+      c.properties >= floor);
+    if (scope && scope.sort && scope.token !== askToken) { sortKey = scope.sort.key; sortDir = scope.sort.dir; }
+    askToken = scope ? scope.token : null;
+    if (scope && scope.limit) current = sortRows(current).slice(0, scope.limit);
     paintStats();
     paint();
     paintScopeNote(picked, nationwide);
     paintClear(picked, q, min);
+    if (ask) ask.report(current.length, "companies");
   }
 
   function paintScopeNote(picked, nationwide) {
@@ -169,7 +187,8 @@
   function paintClear(picked, q, min) {
     const btn = $("c-reset");
     if (!btn) return;
-    const n = (picked.length ? 1 : 0) + (q ? 1 : 0) + (min ? 1 : 0);
+    const ask = asking();
+    const n = (picked.length ? 1 : 0) + (q ? 1 : 0) + (min ? 1 : 0) + (ask && ask.active() ? 1 : 0);
     btn.classList.toggle("armed", n > 0);
     btn.textContent = n > 0 ? `Clear all (${n})` : "Clear all";
   }
