@@ -43,6 +43,15 @@
   </nav>
 </header>
 <main>
+    <div class="panel askbar" id="askbar">
+      <label for="f-ask">Ask a question</label>
+      <div class="askrow">
+        <input type="search" id="f-ask" autocomplete="off" spellcheck="false"
+               placeholder='Try "5 closest deals to Arapahoe NC" or "family deals in VA exiting by 2030 with Section 8"'>
+        <button class="btn primary" id="ask-go" type="button">Search</button>
+      </div>
+      <p class="askread" id="ask-read" aria-live="polite" hidden></p>
+    </div>
     <div class="panel filters" id="filterbar">
       <div class="field wide">
         <label for="f-q">Property or owner</label>
@@ -234,6 +243,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/esri-leaflet/3.0.12/esri-leaflet.js"></script>
 <script src="assets/app.js"></script>
+<script src="assets/ask.js"></script>
 <script src="assets/map.js"></script>
 <script src="assets/game.js"></script>
 </body>
