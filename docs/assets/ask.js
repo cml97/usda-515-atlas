@@ -303,6 +303,22 @@ const AskCore = (() => {
       return m;
     });
 
+    if (ctx.companies) X.companyQuestion = true;
+
+    /* A question about the management companies rather than the properties:
+       "biggest managers in Kentucky", "firms with over 20 properties in VA". */
+    if (/\b(?:managers|management (?:companies|firms|agents)|managing agents?|property managers|companies|firms|operators|who manages|which managers)\b/.test(s)) {
+      X.companyQuestion = true;
+      s = s.replace(/\b(?:management (?:companies|firms|agents)|managing agents?|property managers|managers|companies|firms|operators|who manages|which managers)\b/g, " ");
+    }
+    take(new RegExp(`\\b(?:with\\s+)?(?:over|more than|at least|minimum of)\\s+${NUM}\\s+(?:properties|deals|sites|projects)\\b|\\b(?:with\\s+)?${NUM}\\s*(?:\\+|or more)\\s+(?:properties|deals|sites|projects)\\b`, "g"), (m, a, b) => {
+      const v = numberOf(a || b); if (!v) return false;
+      X.minProps = /over|more than/.test(m) ? v + 1 : v; X.companyQuestion = true; return " ";
+    });
+    take(/\b(?:most|largest number of)\s+(?:properties|deals|sites|projects)\b/g, () => {
+      X.sort = { key: "properties", dir: -1, words: "most properties first" }; X.companyQuestion = true; return " ";
+    });
+
     /* How many to show. "top 5", "first 10", "5 closest", "show 20". */
     take(new RegExp(`\\b(?:top|first|show(?: me)?|list|give me|the)\\s+${NUM}\\b(?!\\s*(?:units?|miles?|mi|%|percent|years?|yrs?|ra\\b))`, "g"), (m, n) => {
       const v = numberOf(n); if (!v || v > 1000 || PROGRAM_NUMBERS.has(v)) return false; X.limit = v; return " ";
@@ -382,6 +398,16 @@ const AskCore = (() => {
     take(new RegExp(`\\b${NUM}[\\s-]units?\\b`, "g"), (m, n) => {
       const v = numberOf(n); if (!v) return false; F.minUnits = v; F.maxUnits = v; return " ";
     });
+
+    /* Size words, for properties. Cutoffs sit near USDA's portfolio quartiles:
+       a quarter of properties have 20 units or fewer and a quarter 40 or more. */
+    if (!X.companyQuestion) {
+      take(/\b(?:large|big|bigger|larger)\b(?!\s+(?:number|share))/g, () => { if (F.minUnits === null) F.minUnits = 48; return " "; });
+      take(/\b(?:mid[\s-]?size(?:d)?|medium[\s-]?(?:size(?:d)?)?)\b/g, () => { F.minUnits = 25; F.maxUnits = 47; return " "; });
+      take(/\b(?:small|smaller|tiny)\b/g, () => { if (F.maxUnits === null) F.maxUnits = 24; return " "; });
+    } else {
+      take(/\b(?:large|big|bigger|larger)\b/g, () => { if (!X.sort) X.sort = { key: "units", dir: -1, words: "largest first" }; return " "; });
+    }
 
     /* Rental assistance as a share or a count. */
     take(/\b(?:100\s*%|100 percent|fully|all|entirely)\s*(?:ra|rental assistance|assisted|subsidized)\b/g, () => {
@@ -656,13 +682,19 @@ const AskCore = (() => {
       });
     }
 
+    /* A year on its own ("deals in VA 2030") is read as the exit year. */
+    if (F.minExit === null && F.maxExit === null) {
+      take(/\b(?:in\s+|for\s+)?((?:19|20)\d\d)\b/, (m, y) => { F.minExit = +y - THIS_YEAR; F.maxExit = +y - THIS_YEAR; return " "; });
+    }
+
     /* Whatever is left over. */
     const left = s.split(" ").map((w) => w.trim()).filter((w) => w && !FILLER.has(w) && !/^[\-–,.?!:;\/+%]+$/.test(w));
     const recognized = hasAnything(res);
     if (!recognized && left.length) {
       // Nothing understood: behave like the old search box, on names and managers.
       F.q = norm(original).replace(/^(?:show me|find|search for|search|look up|lookup)\s+/, "");
-      res.read.push(`name, manager or county contains "${F.q}"`);
+      res.fallback = true;
+      res.read.push(ctx.companies ? `company name contains "${F.q}"` : `name, manager or county contains "${F.q}"`);
     } else {
       res.ignored = [...new Set(left)];
     }
@@ -676,7 +708,24 @@ const AskCore = (() => {
     return Boolean(F.states.length || F.counties.length || F.programs.length || F.rentals.length
       || F.lihtc || F.subsidy || F.prepay || F.q || F.city
       || F.minUnits !== null || F.maxUnits !== null || F.minExit !== null || F.maxExit !== null
-      || Object.keys(X).some((k) => k !== "count"));
+      || Object.keys(X).some((k) => k !== "count" && k !== "companyQuestion"));
+  }
+
+  /* How a property ranking reads for firms: "largest" is most units, "soonest
+     exiting" is most properties exiting within ten years, and so on. */
+  function companySort(sort) {
+    if (!sort) return { key: "units", dir: -1, words: "most units first" };
+    switch (sort.key) {
+      case "properties": return { key: "properties", dir: -1, words: "most properties first" };
+      case "units": return sort.dir === 1
+        ? { key: "units", dir: 1, words: "fewest units first" }
+        : { key: "units", dir: -1, words: "most units first" };
+      case "ra_units": return { key: "ra", dir: -1, words: "most RA units first" };
+      case "ra_share": return { key: "raShare", dir: sort.dir, words: sort.dir === 1 ? "lowest RA share first" : "highest RA share first" };
+      case "exit_year": return { key: "exiting", dir: -1, words: "most exiting within 10 years first" };
+      case "lihtc_expiry_year": return { key: "lihtc", dir: -1, words: "most LIHTC properties first" };
+      default: return { key: "units", dir: -1, words: "most units first" };
+    }
   }
 
   function escapeRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
@@ -686,11 +735,18 @@ const AskCore = (() => {
     const F = res.filters;
     const X = res.extra;
     const out = [];
+    let head = null;
+    if (X.companyQuestion) {
+      const order = companySort(X.sort);
+      head = `${X.limit ? `top ${X.limit} ` : ""}management companies, ${order.words}`;
+    }
     if (X.near) {
       const where = X.near.label;
       if (X.limit && !X.radius) out.push(`the ${X.limit === 1 ? "closest property" : X.limit + " closest"} to ${where}`);
       else if (X.limit) out.push(`the ${X.limit} closest within ${X.radius} miles of ${where}`);
       else out.push(`within ${X.radius} miles of ${where}, closest first`);
+    } else if (X.companyQuestion) {
+      // The firm-level cut and order are already said above.
     } else if (X.limit && X.sort) {
       out.push(`top ${X.limit}, ${X.sort.words}`);
     } else if (X.limit) {
@@ -698,7 +754,7 @@ const AskCore = (() => {
     } else if (X.sort) {
       out.push(X.sort.words);
     }
-    if (X.near && X.sort) out.push(`then ${X.sort.words}`);
+    if (X.near && X.sort && !X.companyQuestion) out.push(`then ${X.sort.words}`);
     if (F.states.length && !res.read.some((r) => /\(/.test(r))) out.push(F.states.join(", "));
     if (res.countyLabels) out.push(res.countyLabels.join("; "));
     if (F.city) out.push(`city: ${titleCase(F.city)}`);
@@ -736,7 +792,11 @@ const AskCore = (() => {
     if (X.raShareMin !== undefined) out.push(X.raShareMin >= 1 ? "100% RA" : `at least ${Math.round(X.raShareMin * 100)}% RA`);
     if (X.raShareMax !== undefined) out.push(`under ${Math.round(X.raShareMax * 100)}% RA`);
     if (X.raUnitsMin !== undefined) out.push(`${X.raUnitsMin}+ RA units`);
-    if (F.lihtc === "y") out.push(X.lihtcBy ? `LIHTC ending by ${X.lihtcBy}` : X.lihtcAfter ? `LIHTC ending ${X.lihtcAfter} or later` : "LIHTC");
+    if (F.lihtc === "y") {
+      out.push(X.lihtcBy && X.lihtcBy === X.lihtcAfter ? `LIHTC ending in ${X.lihtcBy}`
+        : X.lihtcBy ? `LIHTC ending by ${X.lihtcBy}`
+        : X.lihtcAfter ? `LIHTC ending ${X.lihtcAfter} or later` : "LIHTC");
+    }
     if (F.lihtc === "n") out.push("no LIHTC");
     if (F.prepay === "y") out.push("prepay eligible now");
     if (F.prepay === "n") out.push("not yet prepay eligible");
@@ -749,8 +809,9 @@ const AskCore = (() => {
     if (X.rd === false) out.push("not USDA rural eligible");
     if (X.primeMin !== undefined) out.push(`Prime Score ${X.primeMin}+`);
     if (X.mgmt) out.push(`managed by "${X.mgmt}"`);
+    if (X.minProps) out.push(`managers with ${X.minProps}+ properties`);
     if (F.q && !res.read.length) out.push(`name or manager contains "${F.q}"`);
-    res.read = [...res.read, ...out];
+    res.read = [...(head ? [head] : []), ...res.read, ...out];
   }
 
   /* ------------------------------------------------------------- applying */
@@ -789,7 +850,7 @@ const AskCore = (() => {
       for (const r of out) r._dist = Math.round(miles(origin, r) * 10) / 10;
       if (X.radius) out = out.filter((r) => r._dist <= X.radius);
     }
-    if (X.sort) {
+    if (X.sort && X.sort.key !== "properties") {
       const { key, dir } = X.sort;
       const val = (r) => (key === "prime" ? primeOf(r) : r[key]);
       out = [...out].sort((a, b) => {
@@ -805,7 +866,7 @@ const AskCore = (() => {
     return out;
   }
 
-  return { parse, applyExtra, buildGazetteer, resolvePlace, placeKey, miles, REGIONS, STATE_NAMES };
+  return { parse, applyExtra, companySort, buildGazetteer, resolvePlace, placeKey, miles, REGIONS, STATE_NAMES };
 })();
 
 if (typeof module !== "undefined") module.exports = AskCore;
@@ -815,24 +876,33 @@ if (typeof module !== "undefined") module.exports = AskCore;
 const AtlasAsk = (() => {
   if (typeof document === "undefined" || typeof Atlas === "undefined") return null;
   const KEY = "atlas.ask";
-  const EXAMPLES = [
+  const FILTER_KEY = "atlas.filters";
+  const PAGE = document.getElementById("c-q") ? "companies"
+    : document.getElementById("map") ? "map" : "table";
+  const EXAMPLES = PAGE === "companies" ? [
+    "biggest managers in Kentucky",
+    "managers with over 20 properties in Virginia",
+    "who manages the most deals exiting by 2030 in NC",
+    "top 10 firms in the Southeast with Section 8",
+  ] : [
     "5 closest deals to Arapahoe NC",
     "family deals in VA exiting by 2030 with Section 8",
     "largest 10 in Georgia",
     "managed by Maco in Missouri",
-    "elderly over 40 units within 30 miles of Greenville SC",
+    "large elderly deals within 30 miles of Greenville SC",
     "best targets in the Southeast with LIHTC ending by 2028",
   ];
 
-  let state = null;           // { text, extra, read, notes, alts, ignored, origin, token }
+  let state = null;   // { text, filters, extra, company, fallback, read, notes, alts, ignored, origin, token }
   let gazPromise = null;
-  let gaz = null;
+  let lastCount = null;
+  let lastNoun = "properties";
 
   function loadGaz() {
     if (!gazPromise) {
       gazPromise = fetch("assets/places.json")
         .then((r) => { if (!r.ok) throw new Error(`places.json ${r.status}`); return r.json(); })
-        .then((raw) => { gaz = AskCore.buildGazetteer(raw, Atlas.index); return gaz; });
+        .then((raw) => AskCore.buildGazetteer(raw, Atlas.index));
     }
     return gazPromise;
   }
@@ -853,18 +923,51 @@ const AtlasAsk = (() => {
     if (Atlas.managerParam && Atlas.managerParam()) state = null;
   }
 
+  /* The question rides in the address as ?ask=, so the page can be bookmarked
+     or sent to someone, and opens on the same answer after they sign in. */
+  function setUrl(text) {
+    try {
+      const u = new URL(location.href);
+      if (text) u.searchParams.set("ask", text);
+      else u.searchParams.delete("ask");
+      history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+    } catch (e) { /* an old browser just keeps the plain address */ }
+  }
+
+  /* The filter bar saves itself to the session, and the table and map read it
+     back on load. A question asked on the Companies page, which has no filter
+     bar, writes the same record so the other pages open on the same set. */
+  function storeFilters(F, fallback) {
+    try {
+      sessionStorage.setItem(FILTER_KEY, JSON.stringify({
+        states: F.states, counties: F.counties, programs: F.programs, rentals: F.rentals,
+        lihtc: F.lihtc, subsidy: F.subsidy, prepay: F.prepay,
+        q: fallback ? "" : F.q, city: F.city,
+        minUnits: F.minUnits, maxUnits: F.maxUnits, minExit: F.minExit, maxExit: F.maxExit,
+      }));
+    } catch (e) { /* storage off */ }
+  }
+
+  /** Extras that narrow properties, without the company-level cut and order. */
+  function propertyExtra(X) {
+    const out = { ...X };
+    delete out.companyQuestion; delete out.minProps;
+    return out;
+  }
+
   function overlay(rows) {
     if (!state || !state.extra) return rows;
-    const out = AskCore.applyExtra(rows, state.extra, state.origin);
-    paint(out.length);
+    const out = AskCore.applyExtra(rows, propertyExtra(state.extra), state.origin);
+    paint(out.length, "properties");
     return out;
   }
 
   function el(id) { return document.getElementById(id); }
 
-  function paint(count) {
+  function paint(count, noun) {
     const box = el("ask-read");
     if (!box) return;
+    if (typeof count === "number") { lastCount = count; lastNoun = noun || "properties"; }
     if (!state) {
       box.hidden = false;
       box.innerHTML = `<span class="ask-try">Try:</span> ` + EXAMPLES.map((e) =>
@@ -877,10 +980,12 @@ const AtlasAsk = (() => {
       return;
     }
     const parts = [];
-    const n = typeof count === "number" ? count : null;
+    const n = lastCount;
+    const one = lastNoun === "companies" ? "company" : "property";
     const read = state.read.length ? state.read.join(" &middot; ") : "everything";
     parts.push(`<span class="ask-k">Read as</span> ${read}`
-      + (n === null ? "" : ` <span class="ask-n">&rarr; ${n.toLocaleString()} ${n === 1 ? "property" : "properties"}</span>`));
+      + (n === null ? "" : ` <span class="ask-n">&rarr; ${n.toLocaleString()} ${n === 1 ? one : lastNoun}</span>`)
+      + ` <a href="#" class="ask-copy" title="Copy a link that opens this question">Copy link</a>`);
     if (state.notes && state.notes.length) parts.push(`<span class="ask-note">${state.notes.map(Atlas.esc).join(" ")}</span>`);
     if (state.alts && state.alts.length) {
       parts.push(`<span class="ask-note">Wrong place? ` + state.alts.map((a) =>
@@ -897,11 +1002,22 @@ const AtlasAsk = (() => {
       el("f-ask").value = fixed;
       run(fixed);
     }));
+    box.querySelector(".ask-copy")?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      const link = ev.currentTarget;
+      const done = () => { link.textContent = "Link copied"; setTimeout(() => { link.textContent = "Copy link"; }, 2000); };
+      const url = location.href.split("#")[0];
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done, () => window.prompt("Copy this link:", url));
+      } else {
+        window.prompt("Copy this link:", url);
+      }
+    });
   }
 
   function setControls(F) {
     Atlas.setOnlySelected(false);
-    Atlas.clearFilters();
+    if (Atlas.clearFilters) Atlas.clearFilters();
     const fields = Atlas.fields;
     if (fields) {
       fields.state.set(F.states);
@@ -922,59 +1038,116 @@ const AtlasAsk = (() => {
   }
 
   function refreshPage() {
-    // The filter bar's own input listener saves, repaints Clear all and redraws.
-    const q = el("f-q");
+    // Each page's own input listener redraws: the filter bar on the table and
+    // map, the company search box on Companies.
+    const q = el(PAGE === "companies" ? "c-q" : "f-q");
     if (q) q.dispatchEvent(new Event("input"));
+  }
+
+  function ready() {
+    if (!Atlas.index || !Atlas.index.length) return false;
+    if (PAGE === "companies") return Boolean((el("count") || {}).textContent);
+    return Boolean(Atlas.fields);
+  }
+
+  function whenReady(fn) {
+    if (ready()) { fn(); return; }
+    let tries = 0;
+    const t = setInterval(() => {
+      tries += 1;
+      if (ready()) { clearInterval(t); fn(); } else if (tries > 300) clearInterval(t);
+    }, 200);
   }
 
   async function run(text) {
     const t = String(text || "").trim();
     if (!t) { clear(); refreshPage(); return; }
     const box = el("ask-read");
+    if (!ready()) {
+      if (box) { box.hidden = false; box.textContent = "Still loading the data. The question will run when it's in."; }
+      whenReady(() => run(t));
+      return;
+    }
     if (box) { box.hidden = false; box.textContent = "Reading the question..."; }
     let g = null;
     try { g = await loadGaz(); } catch (e) { g = null; }
-    const res = AskCore.parse(t, { index: Atlas.index, gaz: g });
+    const res = AskCore.parse(t, { index: Atlas.index, gaz: g, companies: PAGE === "companies" });
     if (!g) res.notes.push("The place list didn't load, so town names can't be looked up right now.");
+    const X = res.extra;
+    let company = null;
+    if (X.companyQuestion) {
+      company = { sort: AskCore.companySort(X.sort), limit: X.limit || null, minProps: X.minProps || null };
+      delete X.limit; delete X.sort; delete X.count;
+    }
     let origin = null;
-    if (res.extra.near && res.extra.near.me) {
+    if (X.near && X.near.me) {
       origin = await new Promise((resolve) => {
         if (!navigator.geolocation) { resolve(null); return; }
         navigator.geolocation.getCurrentPosition(
           (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude, label: "your location" }),
           () => resolve(null), { timeout: 8000 });
       });
-      if (!origin) { delete res.extra.near; res.notes.push("Your browser didn't share a location."); }
-    } else if (res.extra.near) {
-      origin = { lat: res.extra.near.lat, lon: res.extra.near.lon, label: res.extra.near.label };
+      if (!origin) { delete X.near; res.notes.push("Your browser didn't share a location."); }
+    } else if (X.near) {
+      origin = { lat: X.near.lat, lon: X.near.lon, label: X.near.label };
     }
     state = {
-      text: t, extra: res.extra, read: res.read, notes: res.notes, alts: res.alts,
-      ignored: res.ignored, origin, token: `${t}|${Date.now()}`,
+      text: t, filters: res.filters, extra: X, company, fallback: Boolean(res.fallback),
+      read: res.read, notes: res.notes, alts: res.alts, ignored: res.ignored,
+      origin, token: `${t}|${Date.now()}`,
     };
     save();
-    setControls(res.filters);
+    if (company && PAGE !== "companies") {
+      // A question about the firms belongs on the Companies page.
+      storeFilters(res.filters, state.fallback);
+      const u = new URL("companies.html", location.href);
+      u.searchParams.set("ask", t);
+      location.href = u.pathname + u.search;
+      return;
+    }
+    setUrl(t);
+    if (PAGE === "companies") {
+      storeFilters(res.filters, state.fallback);
+      const q = el("c-q");
+      if (q) q.value = state.fallback ? res.filters.q : "";
+      const min = el("c-min");
+      if (min) min.value = "";
+    } else {
+      setControls(res.filters);
+    }
     refreshPage();
   }
 
   function clear() {
     state = null;
+    lastCount = null;
     save();
+    setUrl("");
     paint();
   }
 
   function init() {
     const input = el("f-ask");
     if (!input) return;
+    const fromUrl = new URLSearchParams(location.search).get("ask");
     restore();
-    if (state) input.value = state.text;
-    paint();
+    if (fromUrl && (!state || state.text !== fromUrl)) {
+      state = null;
+      input.value = fromUrl;
+      paint();
+      whenReady(() => run(fromUrl));
+    } else {
+      if (state) { input.value = state.text; setUrl(state.text); }
+      paint();
+    }
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(input.value); } });
     input.addEventListener("search", () => { if (!input.value) { clear(); refreshPage(); } });
     el("ask-go")?.addEventListener("click", () => run(input.value));
     // Clear all takes the question with it. Capture phase, so this runs before
-    // the filter bar redraws.
-    el("f-reset")?.addEventListener("click", () => { input.value = ""; clear(); }, true);
+    // the page redraws.
+    for (const id of ["f-reset", "c-reset"]) {
+      el(id)?.addEventListener("click", () => { input.value = ""; clear(); }, true);
+    }
     // Warm the place list in the background once the page is idle.
     setTimeout(() => { if (Atlas.index && Atlas.index.length) loadGaz().catch(() => {}); }, 2500);
   }
@@ -996,6 +1169,15 @@ const AtlasAsk = (() => {
       if (X.near) return { key: "_dist", dir: 1, token: state.token };
       return null;
     },
+    /** For the Companies page: the properties the question covers, and how to cut the firms. */
+    companyScope() {
+      if (!state || PAGE !== "companies") return null;
+      const F = { ...state.filters, q: state.fallback ? "" : state.filters.q, mgmt: null, onlySelected: false };
+      const rows = AskCore.applyExtra(baseApply(F), propertyExtra(state.extra), state.origin);
+      const c = state.company || {};
+      return { rows, sort: c.sort || null, limit: c.limit || null, minProps: c.minProps || null, token: state.token };
+    },
+    report(n, noun) { paint(n, noun); },
     run, clear,
   };
 })();
