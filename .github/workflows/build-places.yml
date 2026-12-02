@@ -1,0 +1,87 @@
+name: Build place list
+
+# Builds docs/assets/places.json, the list of US towns, counties and ZIP codes
+# with their coordinates that the question search ("5 closest to Arapahoe NC")
+# uses to find places. Source: the Census Bureau's Gazetteer files, which are
+# public domain. Rerun it from the Actions tab when Census posts a new year.
+
+on:
+  workflow_dispatch:
+    inputs:
+      year:
+        description: "Gazetteer year"
+        default: "2024"
+  push:
+    paths:
+      - .github/workflows/build-places.yml
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the Census Gazetteer files
+        env:
+          YEAR: ${{ github.event.inputs.year || '2024' }}
+        run: |
+          mkdir -p /tmp/gaz
+          cd /tmp/gaz
+          for f in place counties zcta; do
+            curl -fsSL -o "$f.zip" "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/${YEAR}_Gazetteer/${YEAR}_Gaz_${f}_national.zip"
+            unzip -o -q "$f.zip"
+          done
+          ls -la
+
+      - name: Build places.json
+        env:
+          YEAR: ${{ github.event.inputs.year || '2024' }}
+        run: |
+          python - <<'EOF'
+          import csv, json, os, re
+          year = os.environ["YEAR"]
+          src = "/tmp/gaz"
+          def rows(p):
+              with open(p, encoding="latin-1") as f:
+                  r = csv.reader(f, delimiter="\t")
+                  head = [h.strip() for h in next(r)]
+                  for row in r:
+                      yield dict(zip(head, [c.strip() for c in row]))
+          suffix = re.compile(r"(\s+\(balance\))?(\s+[a-z][a-z\-]*(\s+(and|of)\s+[a-z]+)*)+$")
+          places = []
+          for d in rows(f"{src}/{year}_Gaz_place_national.txt"):
+              name = re.sub(r"\s+\(.*?\)$", "", d["NAME"]).strip()
+              name = re.sub(r"\s+CDP$", "", name)
+              name = suffix.sub("", name).strip()
+              places.append([name, d["USPS"], round(float(d["INTPTLAT"]), 3), round(float(d["INTPTLONG"]), 3),
+                             (1 if d["FUNCSTAT"] == "A" else 0) + (2 if float(d["ALAND_SQMI"]) >= 10 else 0) + (4 if float(d["ALAND_SQMI"]) >= 50 else 0)])
+          counties = []
+          for d in rows(f"{src}/{year}_Gaz_counties_national.txt"):
+              counties.append([d["NAME"], d["USPS"], d["GEOID"], round(float(d["INTPTLAT"]), 3), round(float(d["INTPTLONG"]), 3)])
+          zips = {}
+          for d in rows(f"{src}/{year}_Gaz_zcta_national.txt"):
+              zips[d["GEOID"]] = [round(float(d["INTPTLAT"]), 3), round(float(d["INTPTLONG"]), 3)]
+          data = {"source": f"U.S. Census Bureau {year} Gazetteer Files (places, counties, ZCTAs). Public domain.",
+                  "places": places, "counties": counties, "zips": zips}
+          json.dump(data, open("docs/assets/places.json", "w"), separators=(",", ":"))
+          print(len(places), "places,", len(counties), "counties,", len(zips), "ZIP codes")
+          EOF
+
+      - name: Commit the place list
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/assets/places.json
+          if git diff --staged --quiet; then
+            echo "Place list unchanged."
+          else
+            git commit -m "Build place list for question search"
+            git push
+          fi
