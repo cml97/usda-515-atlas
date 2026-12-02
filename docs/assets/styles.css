@@ -1304,3 +1304,4 @@ canvas.prime-chase { position: absolute; inset: 0; z-index: 1000; touch-action: 
   cursor: pointer;
 }
 .askrow #ask-go:hover { background: var(--navy-soft); }
+.askread .ask-copy { margin-left: 8px; font-size: 12px; white-space: nowrap; }
