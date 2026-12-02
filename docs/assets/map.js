@@ -58,6 +58,7 @@
   let legendBody = null;
   let currentBasemap = "muted";
   let flipLayer = null;
+  let askLayer = null;
   let lastPoints = [];
 
   function storedBasemap() {
@@ -221,8 +222,30 @@
     lastPoints = points;
     paintFlips(points);
 
-    if (points.length && rows.length < Atlas.index.length) {
-      map.fitBounds(L.latLngBounds(points.map((r) => [r.lat, r.lon])).pad(0.12));
+    /* The place a typed question measured from, with its radius if it had one. */
+    if (askLayer) { map.removeLayer(askLayer); askLayer = null; }
+    const ask = typeof AtlasAsk !== "undefined" && AtlasAsk ? AtlasAsk : null;
+    const origin = ask && ask.origin;
+    if (origin) {
+      askLayer = L.layerGroup();
+      if (ask.radius) {
+        L.circle([origin.lat, origin.lon], {
+          radius: ask.radius * 1609.34, color: "#081937", weight: 1.5, dashArray: "4 4",
+          fill: true, fillOpacity: 0.04, interactive: false,
+        }).addTo(askLayer);
+      }
+      L.circleMarker([origin.lat, origin.lon], {
+        radius: 7, color: "#ffffff", weight: 2, fillColor: "#081937", fillOpacity: 1,
+      }).bindTooltip(Atlas.esc(origin.label || "Search point"), { permanent: false }).addTo(askLayer);
+      askLayer.addTo(map);
+    }
+
+    if (points.length && (rows.length < Atlas.index.length || origin)) {
+      const pts = points.map((r) => [r.lat, r.lon]);
+      if (origin) pts.push([origin.lat, origin.lon]);
+      map.fitBounds(L.latLngBounds(pts).pad(0.12), { maxZoom: 12 });
+    } else if (origin) {
+      map.setView([origin.lat, origin.lon], 10);
     }
   }
 
